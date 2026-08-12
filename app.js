@@ -141,8 +141,11 @@ function buildPinElement(d) {
   const darker = shade(base, -0.5);
 
   const el = document.createElement('div');
-  el.className = 'pin-marker' + (d.highlighted ? ' is-active' : '');
+  el.className = 'pin-marker'
+    + (d.isStop ? ' is-stop' : '')
+    + (d.highlighted ? ' is-active' : '');
   el.innerHTML = `
+    <div class="pin-body">
     <svg class="pin-svg" viewBox="0 0 48 64" aria-hidden="true">
       <defs>
         <radialGradient id="${uid}h" cx="34%" cy="24%" r="80%">
@@ -169,22 +172,38 @@ function buildPinElement(d) {
       <path d="M8.5 21C8.5 7 39.5 7 39.5 21a15.5 6.6 0 0 1-31 0z" fill="url(#${uid}h)"/>
       <ellipse cx="17.5" cy="13.5" rx="5.4" ry="3" fill="#fff" opacity=".45" transform="rotate(-24 17.5 13.5)"/>
     </svg>
+    ${d.count > 1 ? `<div class="pin-badge">${d.count}</div>` : ''}
+    </div>
     <div class="pin-tip">
-      <div class="pin-tip-title">${flagEmoji(d.country_code)} ${escapeHtml(d.placeName || d.title)}</div>
-      ${d.placeName && d.placeName !== d.title ? `<div class="pin-tip-sub">${escapeHtml(d.title)}</div>` : ''}
-      <div class="pin-tip-sub">${d.start_date ? fmtRange(d.start_date, d.end_date) : 'data da definire'}</div>
+      <div class="pin-tip-title">${flagEmoji(d.country_code)} ${escapeHtml(d.name)}</div>
+      ${d.count > 1
+        ? `<div class="pin-tip-sub">${d.count} viaggi</div>`
+        : `<div class="pin-tip-sub">${d.isStop ? 'tappa di ' : ''}${escapeHtml(d.trips[0].title)}</div>
+           <div class="pin-tip-sub">${d.trips[0].start_date ? fmtRange(d.trips[0].start_date, d.trips[0].end_date) : 'data da definire'}</div>`}
     </div>`;
 
-  // Click sul pin → apre il viaggio. Il pointerdown viene inoltrato al canvas
-  // del globo così, se l'utente trascina partendo da un pin, il globo ruota
-  // come prima; l'apertura scatta solo se il dito/mouse non si è spostato.
+  // Click sul pin → apre il viaggio (o la lista, se in quel posto sei stato
+  // più volte). Il pointerdown viene inoltrato al canvas del globo così, se
+  // l'utente trascina partendo da un pin, il globo ruota come prima:
+  // l'apertura scatta solo se il dito/mouse non si è spostato.
   const svg = el.querySelector('.pin-svg');
   svg.addEventListener('pointerdown', ev => {
-    pinPointerDown = { x: ev.clientX, y: ev.clientY, id: d.id, placeIdx: d.placeIdx };
+    pinPointerDown = { x: ev.clientX, y: ev.clientY, group: d };
     forwardToGlobeCanvas(ev);
   });
 
   return el;
+}
+
+// Cosa succede quando si tocca un pin: un solo viaggio → si apre direttamente,
+// più viaggi nello stesso posto → si apre la lista da cui sceglierlo.
+function openPin(group) {
+  if (group.count === 1) {
+    const t = group.trips[0];
+    openTripModal(t.id, t.placeIdx);
+  } else {
+    openPlaceModal(group);
+  }
 }
 
 let pinPointerDown = null;
@@ -211,7 +230,7 @@ window.addEventListener('pointerup', ev => {
   if (!down) return;
   endPinPointer();
   if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 8) return;  // era un drag
-  openTripModal(down.id, down.placeIdx);
+  openPin(down.group);
 });
 window.addEventListener('pointercancel', endPinPointer);
 window.addEventListener('touchend', endPinPointer);
@@ -245,29 +264,124 @@ function tripPlaces(t) {
   return arr.filter(p => p.lat != null && p.lng != null);
 }
 
-function updateGlobePoints() {
-  const visible = filteredTrips();
-  const points = [];
-  for (const t of visible) {
-    const places = tripPlaces(t);
-    const highlighted = state.openTripId === t.id;
-    places.forEach((p, i) => {
-      points.push({
-        id: t.id,
-        placeIdx: i,
-        title: t.title,
-        placeName: p.name,
-        country_code: p.country_code,
-        start_date: t.start_date,
-        end_date: t.end_date,
-        lat: p.lat,
-        lng: p.lng,
-        color: COLORS[t.category],
-        highlighted,
-      });
+/* ---------- RAGGRUPPAMENTO DELLE LOCALITÀ ----------
+ * Viaggi rifatti nello stesso posto finiscono su un unico pin con il numero
+ * di viaggi. Due località sono "lo stesso posto" se distano meno di 10 km,
+ * oppure se hanno lo stesso nome nello stesso paese (tolleranza più larga:
+ * serve per i casi in cui le coordinate arrivano da fonti diverse, es. il
+ * centro di un paese restituito dalla ricerca vs l'isola dove sei stato).
+ */
+const SAME_PLACE_KM = 10;
+const SAME_NAME_KM = 600;
+
+function distanceKm(a, b) {
+  const R = 6371, toRad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * toRad;
+  const dLng = (b.lng - a.lng) * toRad;
+  const h = Math.sin(dLat / 2) ** 2 +
+    Math.cos(a.lat * toRad) * Math.cos(b.lat * toRad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+// "Sharm El Sheikh" → "sharm el sheikh" (senza accenti/punteggiatura)
+function normalizeName(s) {
+  return (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function isSamePlace(a, b) {
+  const d = distanceKm(a, b);
+  if (d <= SAME_PLACE_KM) return true;
+  return !!a.nameKey && a.nameKey === b.nameKey
+    && (a.country || '') === (b.country || '') && d <= SAME_NAME_KM;
+}
+
+// Priorità del colore del pin: un viaggio in programma "vince" sui passati.
+function groupColor(trips) {
+  if (trips.some(t => t.category === 'future')) return COLORS.future;
+  if (trips.some(t => t.category === 'past')) return COLORS.past;
+  return COLORS.draft;
+}
+
+const byStartDateDesc = (a, b) => (b.start_date || '').localeCompare(a.start_date || '');
+
+// Nome del gruppo: quello usato dal maggior numero di viaggi (a parità, il più
+// corto). Evita che vinca il nome grezzo del geocoder, tipo
+// "الجونة, Governatorato del Mar Rosso" al posto di "El Gouna".
+function groupName(trips) {
+  const counts = new Map();
+  for (const t of trips) {
+    const n = (t.placeName || '').split(',')[0].trim();
+    if (n) counts.set(n, (counts.get(n) || 0) + 1);
+  }
+  let best = null;
+  for (const [name, c] of counts) {
+    if (!best || c > best.c || (c === best.c && name.length < best.name.length)) best = { name, c };
+  }
+  return best && best.name;
+}
+
+// Posizione del pin: le coordinate usate dal maggior numero di viaggi del
+// gruppo. A parità vince il viaggio più vecchio: le coordinate dei viaggi già
+// fatti sono quelle del posto reale, mentre una ricerca recente può aver
+// restituito il centro del paese (è il caso di Capo Verde, che altrimenti
+// finirebbe in mezzo all'oceano invece che sull'isola).
+function groupAnchor(trips) {
+  const counts = new Map();
+  for (const t of [...trips].reverse()) {
+    const key = `${t.lat.toFixed(2)},${t.lng.toFixed(2)}`;
+    const e = counts.get(key) || { lat: t.lat, lng: t.lng, c: 0 };
+    e.c++;
+    counts.set(key, e);
+  }
+  let best = null;
+  for (const e of counts.values()) if (!best || e.c > best.c) best = e;
+  return best;
+}
+
+function buildPlaceGroups(trips) {
+  const groups = [];
+  for (const t of trips) {
+    tripPlaces(t).forEach((p, i) => {
+      const entry = {
+        id: t.id, placeIdx: i, title: t.title, category: t.category,
+        start_date: t.start_date, end_date: t.end_date,
+        expenses_total_eur: t.expenses_total_eur,
+        placeName: p.name, country: p.country, country_code: p.country_code,
+        lat: p.lat, lng: p.lng, nameKey: normalizeName(p.name),
+      };
+      const g = groups.find(g => g.trips.some(x => isSamePlace(x, entry)));
+      if (g) {
+        // Un viaggio con più tappe vicine resta un solo elemento della lista
+        if (!g.trips.some(x => x.id === entry.id)) g.trips.push(entry);
+      } else {
+        groups.push({ trips: [entry] });
+      }
     });
   }
-  globe.htmlElementsData(points);
+
+  return groups.map(g => {
+    g.trips.sort(byStartDateDesc);
+    const main = g.trips[0];
+    const anchor = groupAnchor(g.trips);
+    return {
+      lat: anchor.lat,
+      lng: anchor.lng,
+      name: groupName(g.trips) || main.title,
+      country_code: main.country_code,
+      count: g.trips.length,
+      color: groupColor(g.trips),
+      trips: g.trips,
+      // Se qui non c'è la località principale di nessun viaggio, allora è una
+      // tappa secondaria: pin più piccolo, sottomesso a quello del viaggio.
+      isStop: g.trips.every(t => t.placeIdx > 0),
+      highlighted: g.trips.some(t => t.id === state.openTripId),
+    };
+  });
+}
+
+function updateGlobePoints() {
+  globe.htmlElementsData(buildPlaceGroups(filteredTrips()));
 }
 
 function flyToPlace(p, duration = 1000) {
@@ -835,6 +949,38 @@ function _renderTripModalContent(t) {
   });
 }
 
+/* ============== PLACE MODAL (più viaggi nello stesso posto) ============== */
+function openPlaceModal(group) {
+  document.getElementById('place-modal-title').innerHTML =
+    `${flagEmoji(group.country_code)} ${escapeHtml(group.name)}`;
+  const totale = group.trips.reduce((s, t) => s + (t.expenses_total_eur || 0), 0);
+  document.getElementById('place-modal-sub').textContent =
+    `${group.count} viaggi${totale > 0 ? ` • ${fmtMoney(totale)} in totale` : ''}`;
+
+  const list = document.getElementById('place-modal-list');
+  list.innerHTML = group.trips.map(t => `
+    <button class="place-trip cat-${t.category}" data-trip-id="${t.id}" data-place-idx="${t.placeIdx}">
+      <span class="place-trip-body">
+        <span class="place-trip-title">${escapeHtml(t.title)}</span>
+        <span class="place-trip-meta">${t.start_date ? fmtRange(t.start_date, t.end_date) : 'data da definire'}</span>
+      </span>
+      ${t.expenses_total_eur > 0 ? `<span class="place-trip-spent">${fmtMoney(t.expenses_total_eur)}</span>` : ''}
+    </button>`).join('');
+
+  list.querySelectorAll('.place-trip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      closePlaceModal();
+      openTripModal(btn.dataset.tripId, Number(btn.dataset.placeIdx));
+    });
+  });
+
+  document.getElementById('place-modal').classList.remove('hidden');
+}
+
+function closePlaceModal() {
+  document.getElementById('place-modal').classList.add('hidden');
+}
+
 function closeTripModal() {
   document.getElementById('trip-modal').classList.add('hidden');
   state.openTripId = null;
@@ -1150,9 +1296,15 @@ async function init() {
     if (e.target.id === 'new-trip-modal') closeNewTripModal();
   });
 
+  // Place modal (lista dei viaggi fatti nella stessa destinazione)
+  document.getElementById('place-modal-close').addEventListener('click', closePlaceModal);
+  document.getElementById('place-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'place-modal') closePlaceModal();
+  });
+
   // Esc closes modals
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeTripModal(); closeNewTripModal(); }
+    if (e.key === 'Escape') { closeTripModal(); closeNewTripModal(); closePlaceModal(); }
   });
 }
 
