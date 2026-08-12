@@ -55,6 +55,39 @@ input, textarea, select { font-family: inherit; }
 .globe-wrap { position: relative; background: radial-gradient(circle at 30% 30%, #0a1933 0%, #050a14 70%); overflow: hidden; }
 #globe { width: 100%; height: 100%; cursor: grab; }
 #globe:active { cursor: grabbing; }
+
+/* ---- Pin (puntine da mappa) sul globo ---- */
+/* Il contenitore ha dimensione 0: il suo centro coincide con le coordinate.
+   L'SVG è spostato in modo che la punta dell'ago cada esattamente lì. */
+#globe { --pin-scale: 1; }
+.pin-marker { width: 0; height: 0; pointer-events: none; }
+.pin-svg {
+  position: absolute; left: -15px; top: -38px; width: 30px; height: 40px;
+  transform: scale(var(--pin-scale)); transform-origin: 50% 95.3%;
+  pointer-events: auto; cursor: pointer; touch-action: none;
+  filter: drop-shadow(0 2px 3px rgba(0,0,0,0.55));
+  transition: transform 0.12s ease-out;
+}
+.pin-svg:hover { transform: scale(calc(var(--pin-scale) * 1.18)); }
+/* Durante il trascinamento del globo i pin non catturano il puntatore */
+#globe.pins-inert .pin-svg { pointer-events: none; }
+.pin-marker.is-active .pin-svg { transform: scale(calc(var(--pin-scale) * 1.4)); filter: drop-shadow(0 3px 6px rgba(0,0,0,0.6)); }
+.pin-tip {
+  position: absolute; left: 0; bottom: 42px; transform: translateX(-50%);
+  background: rgba(10,18,32,0.95); border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 8px; padding: 8px 12px; font-size: 13px; line-height: 1.35;
+  width: max-content; max-width: 190px; text-align: center;
+  opacity: 0; pointer-events: none; transition: opacity 0.15s;
+}
+.pin-tip-title { font-weight: 600; color: #fff; }
+.pin-tip-sub { color: #94a3b8; font-size: 12px; }
+.pin-svg:hover ~ .pin-tip { opacity: 1; }
+/* Il pin sotto al mouse passa davanti agli altri (il z-index inline lo mette
+   la libreria in base alla distanza dalla camera) */
+.pin-marker:hover { z-index: 900 !important; }
+/* Su touch niente tooltip: il tap apre già il viaggio */
+@media (hover: none) { .pin-tip { display: none; } }
+
 .globe-hint { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.5); backdrop-filter: blur(10px); padding: 8px 16px; border-radius: 999px; font-size: 12px; color: var(--text-secondary); pointer-events: none; transition: opacity 0.5s; }
 .globe-hint.hidden { opacity: 0; }
 .loader { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: var(--bg-deep); z-index: 10; transition: opacity 0.4s; }
@@ -257,6 +290,9 @@ input, textarea, select { font-family: inherit; }
   .sidepanel-header { padding: 12px 14px; }
   .sidepanel-header h2 { font-size: 13px; }
   .globe-hint { font-size: 11px; padding: 6px 10px; bottom: 8px; }
+  /* Pin più piccoli: sul telefono il globo è piccolo e i pin si sovrappongono */
+  .pin-svg { left: -12px; top: -30px; width: 24px; height: 32px; }
+  .pin-tip { bottom: 34px; font-size: 12px; }
   .modal-backdrop { padding: 0; align-items: flex-end; }
   .modal-trip, .modal-form { max-height: 95vh; border-radius: 16px 16px 0 0; }
   .trip-hero { padding: 24px 20px 18px; border-radius: 16px 16px 0 0; }

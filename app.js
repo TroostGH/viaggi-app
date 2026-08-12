@@ -64,24 +64,20 @@ let editingTripId = null;
 let globe = null;
 function initGlobe() {
   const el = document.getElementById('globe');
-  const N_clouds = 0; // keep it simple
 
   globe = Globe()(el)
     // Texture realistica della Terra (NASA Blue Marble, servita da CDN)
     .globeImageUrl('https://unpkg.com/three-globe/example/img/earth-blue-marble.jpg')
     .bumpImageUrl('https://unpkg.com/three-globe/example/img/earth-topology.png')
     .backgroundImageUrl('https://unpkg.com/three-globe/example/img/night-sky.png')
-    .pointAltitude(d => d.alt || 0.02)
-    .pointRadius(d => d.radius || 0.35)
-    .pointColor(d => d.color)
-    .pointLabel(d => `
-      <div style="font-family: system-ui; font-size: 13px; background: rgba(10,18,32,0.95); padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1);">
-        <div style="font-weight: 600; color: white;">${flagEmoji(d.country_code)} ${escapeHtml(d.placeName || d.title)}</div>
-        ${d.placeName && d.placeName !== d.title ? `<div style="color: #cbd5e1; font-size: 12px;">${escapeHtml(d.title)}</div>` : ''}
-        <div style="color: #94a3b8; font-size: 12px;">${d.start_date ? fmtRange(d.start_date, d.end_date) : 'data da definire'}</div>
-      </div>`)
-    .onPointClick(d => openTripModal(d.id, d.placeIdx))
-    .pointsTransitionDuration(800);
+    // I marker sono spilli (pin) HTML/SVG ancorati alle coordinate: si vedono
+    // sempre della stessa dimensione e hanno l'aspetto di una puntina da mappa.
+    .htmlElementsData([])
+    .htmlLat(d => d.lat)
+    .htmlLng(d => d.lng)
+    .htmlAltitude(0)
+    .htmlTransitionDuration(0)
+    .htmlElement(d => buildPinElement(d));
 
   // Atmosphere
   globe
@@ -115,6 +111,127 @@ function initGlobe() {
   };
   window.addEventListener('resize', resize);
   resize();
+
+  // Dimensione dei pin in funzione dello zoom (onZoom scatta a ogni movimento
+  // di camera: rotazione, zoom e animazioni di flyToPlace).
+  globe.onZoom(pov => updatePinScale(pov));
+  updatePinScale(globe.pointOfView());
+}
+
+/* ---------- PIN (puntine da mappa) ---------- */
+
+// Schiarisce (amt > 0) o scurisce (amt < 0) un colore esadecimale.
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (c) => Math.round(amt > 0 ? c + (255 - c) * amt : c * (1 + amt));
+  const [r, g, b] = [mix((n >> 16) & 255), mix((n >> 8) & 255), mix(n & 255)];
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
+let pinUid = 0;
+
+// Costruisce il marker: un contenitore di dimensione 0 (il suo centro cade
+// esattamente sulle coordinate) con dentro l'SVG della puntina, disegnato in
+// modo che la punta dell'ago tocchi quel punto.
+function buildPinElement(d) {
+  const uid = `p${++pinUid}`;
+  const base = d.color || '#22c55e';
+  const light = shade(base, 0.55);
+  const dark = shade(base, -0.3);
+  const darker = shade(base, -0.5);
+
+  const el = document.createElement('div');
+  el.className = 'pin-marker' + (d.highlighted ? ' is-active' : '');
+  el.innerHTML = `
+    <svg class="pin-svg" viewBox="0 0 48 64" aria-hidden="true">
+      <defs>
+        <radialGradient id="${uid}h" cx="34%" cy="24%" r="80%">
+          <stop offset="0%" stop-color="${light}"/>
+          <stop offset="45%" stop-color="${base}"/>
+          <stop offset="100%" stop-color="${dark}"/>
+        </radialGradient>
+        <linearGradient id="${uid}n" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#59616e"/>
+          <stop offset="40%" stop-color="#eef2f7"/>
+          <stop offset="100%" stop-color="#4b535f"/>
+        </linearGradient>
+        <linearGradient id="${uid}b" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="${darker}"/>
+          <stop offset="45%" stop-color="${base}"/>
+          <stop offset="100%" stop-color="${darker}"/>
+        </linearGradient>
+      </defs>
+      <ellipse cx="24" cy="60.5" rx="5" ry="1.6" fill="#000" opacity=".4"/>
+      <path d="M22.3 35h3.4l-1.7 26z" fill="url(#${uid}n)"/>
+      <ellipse cx="24" cy="35.5" rx="8.4" ry="3.2" fill="${darker}"/>
+      <path d="M17.2 23h13.6v12a6.8 3.1 0 0 1-13.6 0z" fill="url(#${uid}b)"/>
+      <ellipse cx="24" cy="22" rx="15.5" ry="6.6" fill="${darker}"/>
+      <path d="M8.5 21C8.5 7 39.5 7 39.5 21a15.5 6.6 0 0 1-31 0z" fill="url(#${uid}h)"/>
+      <ellipse cx="17.5" cy="13.5" rx="5.4" ry="3" fill="#fff" opacity=".45" transform="rotate(-24 17.5 13.5)"/>
+    </svg>
+    <div class="pin-tip">
+      <div class="pin-tip-title">${flagEmoji(d.country_code)} ${escapeHtml(d.placeName || d.title)}</div>
+      ${d.placeName && d.placeName !== d.title ? `<div class="pin-tip-sub">${escapeHtml(d.title)}</div>` : ''}
+      <div class="pin-tip-sub">${d.start_date ? fmtRange(d.start_date, d.end_date) : 'data da definire'}</div>
+    </div>`;
+
+  // Click sul pin → apre il viaggio. Il pointerdown viene inoltrato al canvas
+  // del globo così, se l'utente trascina partendo da un pin, il globo ruota
+  // come prima; l'apertura scatta solo se il dito/mouse non si è spostato.
+  const svg = el.querySelector('.pin-svg');
+  svg.addEventListener('pointerdown', ev => {
+    pinPointerDown = { x: ev.clientX, y: ev.clientY, id: d.id, placeIdx: d.placeIdx };
+    forwardToGlobeCanvas(ev);
+  });
+
+  return el;
+}
+
+let pinPointerDown = null;
+function forwardToGlobeCanvas(ev) {
+  const canvas = document.querySelector('#globe canvas');
+  if (!canvas) return;
+  // Finché il puntatore è giù i pin non intercettano più nulla: così tutti i
+  // movimenti arrivano al canvas e il globo ruota come se avessi trascinato
+  // direttamente sulla mappa.
+  document.getElementById('globe').classList.add('pins-inert');
+  canvas.dispatchEvent(new PointerEvent('pointerdown', {
+    bubbles: true, cancelable: true, composed: true,
+    pointerId: ev.pointerId, pointerType: ev.pointerType, isPrimary: ev.isPrimary,
+    clientX: ev.clientX, clientY: ev.clientY, screenX: ev.screenX, screenY: ev.screenY,
+    button: ev.button, buttons: ev.buttons,
+  }));
+}
+function endPinPointer() {
+  pinPointerDown = null;
+  document.getElementById('globe').classList.remove('pins-inert');
+}
+window.addEventListener('pointerup', ev => {
+  const down = pinPointerDown;
+  if (!down) return;
+  endPinPointer();
+  if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 8) return;  // era un drag
+  openTripModal(down.id, down.placeIdx);
+});
+window.addEventListener('pointercancel', endPinPointer);
+window.addEventListener('touchend', endPinPointer);
+window.addEventListener('touchcancel', endPinPointer);
+window.addEventListener('blur', endPinPointer);
+// Rete di sicurezza: se per qualsiasi motivo il pointerup non arriva mai,
+// il primo movimento a puntatore alzato rimette i pin cliccabili.
+window.addEventListener('pointermove', ev => {
+  if (pinPointerDown && ev.buttons === 0 && ev.pointerType === 'mouse') endPinPointer();
+});
+
+// I pin hanno dimensione fissa in pixel: li rimpicciolisco quando il globo è
+// lontano (altrimenti a mappa "aperta" si accavallano) e li ingrandisco un po'
+// quando si zooma su una località.
+let pinScale = 0;
+function updatePinScale(pov) {
+  const s = Math.max(0.62, Math.min(1.15, 1.28 - 0.22 * pov.altitude));
+  if (Math.abs(s - pinScale) < 0.01) return;
+  pinScale = s;
+  document.getElementById('globe').style.setProperty('--pin-scale', s.toFixed(3));
 }
 
 // Ritorna le località valide (con coordinate) di un viaggio. Per i viaggi
@@ -146,12 +263,11 @@ function updateGlobePoints() {
         lat: p.lat,
         lng: p.lng,
         color: COLORS[t.category],
-        radius: highlighted ? 0.7 : 0.35,
-        alt: highlighted ? 0.04 : 0.02,
+        highlighted,
       });
     });
   }
-  globe.pointsData(points);
+  globe.htmlElementsData(points);
 }
 
 function flyToPlace(p, duration = 1000) {
