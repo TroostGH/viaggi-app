@@ -1,5 +1,5 @@
 /* Service worker — caching aggressivo ma con invalidazione automatica */
-const CACHE = 'viaggi-v21';
+const CACHE = 'viaggi-v22';
 const ASSETS = [
   './',
   './index.html',

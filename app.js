@@ -171,6 +171,9 @@ function buildPinElement(d) {
       <ellipse cx="24" cy="22" rx="15.5" ry="6.6" fill="${darker}"/>
       <path d="M8.5 21C8.5 7 39.5 7 39.5 21a15.5 6.6 0 0 1-31 0z" fill="url(#${uid}h)"/>
       <ellipse cx="17.5" cy="13.5" rx="5.4" ry="3" fill="#fff" opacity=".45" transform="rotate(-24 17.5 13.5)"/>
+      <!-- area invisibile attorno alla testa: rende il pin comodo da centrare
+           col dito anche dove il disegno non arriva -->
+      <ellipse class="pin-hit" cx="24" cy="19" rx="20" ry="15" fill="transparent"/>
     </svg>
     ${d.count > 1 ? `<div class="pin-badge">${d.count}</div>` : ''}
     </div>
@@ -186,8 +189,9 @@ function buildPinElement(d) {
   // più volte). Il pointerdown viene inoltrato al canvas del globo così, se
   // l'utente trascina partendo da un pin, il globo ruota come prima:
   // l'apertura scatta solo se il dito/mouse non si è spostato.
-  const svg = el.querySelector('.pin-svg');
-  svg.addEventListener('pointerdown', ev => {
+  // Il listener sta sul contenitore: così valgono sia il disegno del pin sia
+  // il badge col numero, che sporge oltre il bordo dell'SVG.
+  el.querySelector('.pin-body').addEventListener('pointerdown', ev => {
     pinPointerDown = { x: ev.clientX, y: ev.clientY, group: d };
     forwardToGlobeCanvas(ev);
   });
