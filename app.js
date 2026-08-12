@@ -970,6 +970,11 @@ function _renderTripModalContent(t) {
 }
 
 /* ============== PLACE MODAL (più viaggi nello stesso posto) ============== */
+// Momento di apertura: dopo un tap il browser genera un "click fantasma" nello
+// stesso punto dello schermo, che cadrebbe sulla scheda appena aperta e la
+// chiuderebbe all'istante (sul telefono si vedeva solo un lampo).
+let placeModalOpenedAt = 0;
+
 function openPlaceModal(group) {
   document.getElementById('place-modal-title').innerHTML =
     `${flagEmoji(group.country_code)} ${escapeHtml(group.name)}`;
@@ -995,6 +1000,7 @@ function openPlaceModal(group) {
   });
 
   document.getElementById('place-modal').classList.remove('hidden');
+  placeModalOpenedAt = Date.now();
 }
 
 function closePlaceModal() {
@@ -1317,8 +1323,14 @@ async function init() {
   });
 
   // Place modal (lista dei viaggi fatti nella stessa destinazione)
+  const placeModal = document.getElementById('place-modal');
+  // Filtro anti "click fantasma": il click che il browser genera dopo il tap
+  // sul pin arriverebbe sulla scheda appena aperta e la richiuderebbe subito.
+  placeModal.addEventListener('click', (e) => {
+    if (Date.now() - placeModalOpenedAt < 400) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
   document.getElementById('place-modal-close').addEventListener('click', closePlaceModal);
-  document.getElementById('place-modal').addEventListener('click', (e) => {
+  placeModal.addEventListener('click', (e) => {
     if (e.target.id === 'place-modal') closePlaceModal();
   });
 
