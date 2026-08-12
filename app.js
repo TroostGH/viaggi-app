@@ -227,17 +227,33 @@ function forwardToGlobeCanvas(ev) {
 }
 function endPinPointer() {
   pinPointerDown = null;
+  releasePins();
+}
+function releasePins() {
   document.getElementById('globe').classList.remove('pins-inert');
 }
-window.addEventListener('pointerup', ev => {
+
+// Rilascio del dito/mouse sul pin. Lo gestisco sia da pointerup sia da
+// touchend perché su iOS, quando inoltro il tocco al canvas per la rotazione,
+// Safari considera il gesto "suo" e al posto di pointerup manda pointercancel:
+// col solo pointerup il tap breve non apriva niente (mentre la pressione
+// lunga, che Safari non tratta più come possibile scroll, funzionava).
+function handlePinRelease(x, y) {
   const down = pinPointerDown;
   if (!down) return;
   endPinPointer();
-  if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 8) return;  // era un drag
+  if (Math.hypot(x - down.x, y - down.y) > 8) return;  // era un drag: non apro nulla
   openPin(down.group);
+}
+window.addEventListener('pointerup', ev => handlePinRelease(ev.clientX, ev.clientY));
+window.addEventListener('touchend', ev => {
+  const t = ev.changedTouches && ev.changedTouches[0];
+  if (t) handlePinRelease(t.clientX, t.clientY);
+  else endPinPointer();
 });
-window.addEventListener('pointercancel', endPinPointer);
-window.addEventListener('touchend', endPinPointer);
+// pointercancel non annulla il tap (su iOS arriva anche per tap validi):
+// libera solo i pin, al gesto ci pensa touchend/touchcancel.
+window.addEventListener('pointercancel', releasePins);
 window.addEventListener('touchcancel', endPinPointer);
 window.addEventListener('blur', endPinPointer);
 // Rete di sicurezza: se per qualsiasi motivo il pointerup non arriva mai,
