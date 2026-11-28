@@ -431,6 +431,33 @@ function filteredTrips() {
   return list;
 }
 
+function daysInYear(y) {
+  return ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 366 : 365;
+}
+
+/**
+ * Giorni (estremi inclusi) passati in viaggio nell'anno `year`.
+ * I viaggi a cavallo d'anno contano solo i giorni che cadono in quell'anno;
+ * i giorni in cui due viaggi si sovrappongono si contano una volta sola.
+ */
+function travelDaysInYear(trips, year) {
+  const seen = new Set();
+  const yStart = Date.UTC(year, 0, 1), yEnd = Date.UTC(year, 11, 31);
+  const DAY = 86400000;
+  const toUTC = iso => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null;
+  };
+  for (const t of trips) {
+    const a = toUTC(t.start_date);
+    if (a === null) continue;
+    let b = toUTC(t.end_date);
+    if (b === null || b < a) b = a;
+    for (let d = Math.max(a, yStart); d <= Math.min(b, yEnd); d += DAY) seen.add(d);
+  }
+  return seen.size;
+}
+
 function renderList() {
   const container = document.getElementById('trip-list');
   const list = filteredTrips();
@@ -464,7 +491,12 @@ function renderList() {
     let groupTotal = '';
     if (/^\d{4}$/.test(k)) {
       const tot = trips.reduce((s, t) => s + (t.expenses_total_eur || 0), 0);
-      if (tot > 0) groupTotal = `<span class="trip-group-total">${fmtMoney(tot)}</span>`;
+      const days = travelDaysInYear(trips, Number(k));
+      const yearLen = daysInYear(Number(k));
+      const parts = [];
+      if (days > 0) parts.push(`<span class="trip-group-days" title="Giorni passati in viaggio nel ${k}">${days}/${yearLen} giorni</span>`);
+      if (tot > 0) parts.push(`<span class="trip-group-money">${fmtMoney(tot)}</span>`);
+      if (parts.length) groupTotal = `<span class="trip-group-total">${parts.join('<span class="trip-group-sep">·</span>')}</span>`;
     }
     html += `<div class="trip-group">${label}${groupTotal}</div>`;
     for (const t of trips) {
