@@ -117,7 +117,7 @@ input, textarea, select { font-family: inherit; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ============== SIDEPANEL ============== */
-.sidepanel { background: var(--bg-card); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.sidepanel { background: var(--bg-card); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .sidepanel-header { padding: 16px 20px; border-bottom: 1px solid var(--border); }
 .sidepanel-header h2 { font-size: 15px; font-weight: 600; margin-bottom: 10px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em; }
 .sidepanel-header input { width: 100%; background: var(--bg-elev); border: 1px solid var(--border); padding: 8px 12px; border-radius: 8px; color: var(--text-primary); font-size: 14px; outline: none; transition: border-color 0.15s; }
@@ -322,7 +322,7 @@ input, textarea, select { font-family: inherit; }
   .pill { padding: 5px 10px; font-size: 12px; }
   .btn-primary { padding: 6px 12px; font-size: 13px; }
   .btn-primary .btn-label { display: none; }
-  .main { grid-template-columns: 1fr; grid-template-rows: 45vh 1fr; }
+  .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 45vh minmax(0, 1fr); }
   .sidepanel { border-left: none; border-top: 1px solid var(--border); }
   .sidepanel-header { padding: 12px 14px; }
   .sidepanel-header h2 { font-size: 13px; }
