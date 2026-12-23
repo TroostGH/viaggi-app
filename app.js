@@ -77,7 +77,10 @@ function initGlobe() {
     .htmlLng(d => d.lng)
     .htmlAltitude(0)
     .htmlTransitionDuration(0)
-    .htmlElement(d => buildPinElement(d));
+    .htmlElement(d => d.isCountry ? buildCountryLabel(d) : buildPinElement(d))
+    // Niente hover/click sugli oggetti 3D (i pin sono HTML): evita di cercare
+    // l'oggetto sotto al puntatore fra tutte le linee dei confini a ogni frame.
+    .enablePointerInteraction(false);
 
   // Atmosphere
   globe
@@ -114,8 +117,133 @@ function initGlobe() {
 
   // Dimensione dei pin in funzione dello zoom (onZoom scatta a ogni movimento
   // di camera: rotazione, zoom e animazioni di flyToPlace).
-  globe.onZoom(pov => updatePinScale(pov));
+  globe.onZoom(pov => {
+    updatePinScale(pov);
+    scheduleCountryUpdate();
+  });
   updatePinScale(globe.pointOfView());
+  loadCountries();
+}
+
+/* ---------- CONFINI E NOMI DEI PAESI ----------
+ * Da lontano il globo resta pulito; avvicinandosi i confini diventano via via
+ * più netti e compaiono i nomi, prima i paesi grandi e poi i piccoli.
+ * I dati (Natural Earth) si rigenerano con tools/build-borders.mjs.
+ */
+let countryBorders = [];
+let countryLabels = [];
+let pinGroups = [];  // pin attualmente sul globo, da non coprire coi nomi
+
+// Opacità dei confini: 0 da BORDER_FAR in su, massima da BORDER_NEAR in giù.
+const BORDER_FAR = 2.5, BORDER_NEAR = 0.9, BORDER_OPACITY = 0.75;
+
+// Altitudine sotto la quale compaiono i nomi di ciascun rango
+// (1.7 = Cina, Francia… 5 = Slovenia… 7 = microstati come San Marino).
+const LABEL_LEVELS = [[1.7, 1.65], [2, 1.45], [2.5, 1.25], [3, 1.05], [4, 0.8], [5, 0.55], [6, 0.35], [Infinity, 0.2]];
+
+async function loadCountries() {
+  let data;
+  try {
+    const res = await fetch('data/borders.json?v=1');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    data = await res.json();
+  } catch (err) {
+    console.warn('Confini dei paesi non disponibili', err);
+    return;  // il globo funziona comunque, solo senza confini
+  }
+
+  countryBorders = [
+    ...data.borders.map(points => ({ points })),
+    ...data.disputed.map(points => ({ points, disputed: true })),
+  ];
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = '600 12px system-ui, sans-serif';
+  countryLabels = data.labels.map(l => ({
+    ...l,
+    isCountry: true,
+    dy: 0,
+    maxAltitude: LABEL_LEVELS.find(([rank]) => l.rank <= rank)[1],
+    width: ctx.measureText(l.name).width * 1.08 + 10,
+  }));
+
+  // La libreria misura i tratti in frazioni della linea: qui li tengo a ~0,35°
+  const dash = ({ points }) => {
+    let deg = 0;
+    for (let i = 1; i < points.length; i++) deg += distanceKm(
+      { lat: points[i - 1][0], lng: points[i - 1][1] }, { lat: points[i][0], lng: points[i][1] }) / 111;
+    return Math.min(0.5, 0.35 / deg);
+  };
+
+  globe
+    .pathPoints('points')
+    .pathPointAlt(0.002)
+    .pathColor(() => 'rgba(255,255,255,0.01)')  // l'opacità vera la dà updateCountries
+    .pathStroke(1.3)
+    // Confini contesi o non definiti: tratteggiati
+    .pathDashLength(d => d.disputed ? dash(d) : 1)
+    .pathDashGap(d => d.disputed ? dash(d) : 0)
+    .pathTransitionDuration(0)
+    .pathsData(countryBorders);
+  updateGlobePoints();
+  scheduleCountryUpdate();
+}
+
+function buildCountryLabel(d) {
+  const el = document.createElement('div');
+  el.className = 'country-label';
+  el.innerHTML = `<span>${escapeHtml(d.name)}</span>`;
+  d.el = el;
+  return el;
+}
+
+// Durante un movimento onZoom scatta a ogni frame: qui basta ~10 volte al secondo.
+let countryTimer = null;
+function scheduleCountryUpdate() {
+  if (countryTimer || !countryLabels.length) return;
+  countryTimer = setTimeout(() => { countryTimer = null; updateCountries(); }, 100);
+}
+
+function updateCountries() {
+  const pov = globe.pointOfView();
+
+  const t = Math.max(0, Math.min(1, (BORDER_FAR - pov.altitude) / (BORDER_FAR - BORDER_NEAR)));
+  for (const b of countryBorders) {
+    if (!b.__threeObj) continue;
+    b.__threeObj.visible = t > 0;
+    const line = b.__threeObj.children[0];
+    if (line) line.material.opacity = t * BORDER_OPACITY;
+  }
+
+  // Nomi: in ordine di importanza, saltando quelli che ne coprirebbero un altro.
+  const w = globe.width(), h = globe.height();
+  const horizon = 1 / (1 + pov.altitude);  // coseno dell'angolo dell'orizzonte
+  const rad = Math.PI / 180;
+  const placed = [];
+  const hits = (a, boxes) => boxes.some(b => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1);
+  const pins = pinGroups.map(g => {
+    const { x, y } = globe.getScreenCoords(g.lat, g.lng, 0);
+    return { x1: x - 13 * pinScale, x2: x + 13 * pinScale, y1: y - 34 * pinScale, y2: y };
+  });
+  for (const l of countryLabels) {
+    let show = false;
+    if (l.el && pov.altitude <= l.maxAltitude) {
+      const cos = Math.sin(l.lat * rad) * Math.sin(pov.lat * rad) +
+        Math.cos(l.lat * rad) * Math.cos(pov.lat * rad) * Math.cos((l.lng - pov.lng) * rad);
+      const { x, y } = globe.getScreenCoords(l.lat, l.lng, 0);
+      const boxAt = dy => ({ x1: x - l.width / 2, x2: x + l.width / 2, y1: y + dy - 9, y2: y + dy + 9 });
+      if (cos > horizon + (1 - horizon) * 0.3   // non schiacciati sul bordo
+        && x > 0 && x < w && y > 0 && y < h && !hits(boxAt(0), placed)) {
+        // Se un pin copre il nome lo sposto un po' sopra o sotto; parto dalla
+        // posizione che ha già, così non saltella mentre il globo si muove.
+        const free = [l.dy, 0, 14, -14, 26, -26].filter(dy => !hits(boxAt(dy), placed));
+        const dy = free.find(dy => !hits(boxAt(dy), pins)) ?? 0;
+        show = true;
+        placed.push(boxAt(dy));
+        if (dy !== l.dy) { l.dy = dy; l.el.style.setProperty('--dy', `${dy}px`); }
+      }
+    }
+    if (l.el) l.el.classList.toggle('is-visible', show);
+  }
 }
 
 /* ---------- PIN (puntine da mappa) ---------- */
@@ -401,7 +529,9 @@ function buildPlaceGroups(trips) {
 }
 
 function updateGlobePoints() {
-  globe.htmlElementsData(buildPlaceGroups(filteredTrips()));
+  pinGroups = buildPlaceGroups(filteredTrips());
+  globe.htmlElementsData([...countryLabels, ...pinGroups]);
+  scheduleCountryUpdate();
 }
 
 function flyToPlace(p, duration = 1000) {

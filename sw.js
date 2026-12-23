@@ -1,5 +1,5 @@
 /* Service worker — caching aggressivo ma con invalidazione automatica */
-const CACHE = 'viaggi-v26';
+const CACHE = 'viaggi-v27';
 const ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const ASSETS = [
   './app.js',
   './db.js',
   './data/trips.json',
+  './data/borders.json?v=1',
   './manifest.webmanifest',
   './favicon.ico',
   './icons/favicon-16.png',
